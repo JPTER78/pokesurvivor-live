@@ -30,7 +30,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     permissions:
       contents: write
     steps:
@@ -142,19 +142,24 @@ jobs:
       # n: la cifra que enseña YouTube en la cabecera del canal (redondeada hacia abajo a 3 cifras: «14.2 thousand» = 14200).
       # sab: el último sábado (fecha de España): n0 = la cifra de antes de empezar, max = la más alta de ese día.
       # hitos: cuándo se pasó cada múltiplo de 5.000 desde 15.000 (no se quitan aunque la cifra baje).
-      # Sólo se sube si cambia algo (at no cuenta).
+      # Sólo se sube si cambia algo (at no cuenta). Los sábados (hora de España) mira 4 veces, una por minuto (cada pasada
+      # dura entonces unos 4 min; el repositorio es público: gratis), para que la barra del juego vaya al día.
       - name: Suscriptores
         if: ${{ inputs.prueba == '' || inputs.prueba == null }}
         run: |
           set -u
           CH=UC5nyI589EfbS3KvyNdAVOGA
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for vez in 1 2 3 4; do
+          if [ "$vez" -gt 1 ]; then [ "$(TZ=Europe/Madrid date +%u)" = 6 ] || break; sleep 55; fi
           for n in 1 2 3; do
             curl -sL --max-time 20 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' \
               -H 'Accept-Language: en' --cookie 'CONSENT=YES+1; SOCS=CAI' "https://www.youtube.com/channel/$CH" -o canal.html || true
             grep -q '"accessibilityLabel":"[0-9][0-9.,]*[a-z ]* subscriber' canal.html && break
             echo "intento $n: sin la cifra"; sleep 5
           done
-          if ! grep -qE "\"(channelId|externalId|browseId)\":\"$CH\"" canal.html; then echo 'página rara: sin cambios'; rm -f canal.html; exit 0; fi
+          if ! grep -qE "\"(channelId|externalId|browseId)\":\"$CH\"" canal.html; then echo 'página rara: sin cambios'; rm -f canal.html; continue; fi
           python3 - <<'PY'
           import json, re, datetime
           from zoneinfo import ZoneInfo
@@ -184,10 +189,9 @@ jobs:
           print('subs:', new)
           PY
           rm -f canal.html
-          [ -f subs.json ] || exit 0
-          if git ls-files --error-unmatch subs.json >/dev/null 2>&1 && git diff --quiet -- subs.json; then exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          [ -f subs.json ] || continue
+          if git ls-files --error-unmatch subs.json >/dev/null 2>&1 && git diff --quiet -- subs.json; then continue; fi
           git add subs.json
           git commit -q -m "subs: $(grep -oE '"n":[0-9]+' subs.json | cut -d: -f2)"
           git push -q origin HEAD:live
+          done
