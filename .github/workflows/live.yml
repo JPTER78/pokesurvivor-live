@@ -95,6 +95,56 @@ jobs:
           git add live.json
           git commit -q -m "live: $live $id"
           git push -q origin HEAD:live
+      # (11-12-2026) ¿Está en directo en Twitch? twitch.json en la rama «live»: { live, desde, at }. desde: cuándo empezó (lo
+      # dice la ficha de la página del canal: schema.org VideoObject con publication.isLiveBroadcast; sin directo no está).
+      # El juego lleva a Twitch si hace 10 min que empezó y en YouTube no hay directo (YouTube manda). Como live.json, sólo se
+      # sube al cambiar o, en directo, cada 30 min.
+      - name: Twitch
+        continue-on-error: true      # (si Twitch falla, que no se quede sin mirar lo demás)
+        if: ${{ inputs.prueba == '' || inputs.prueba == null }}
+        run: |
+          set -u
+          CANAL=jpter78
+          for n in 1 2 3; do
+            curl -sL --max-time 20 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' \
+              -H 'Accept-Language: en' "https://www.twitch.tv/$CANAL" -o twitch.html || true
+            grep -q 'application/ld+json' twitch.html && break
+            echo "intento $n: sin ficha"; sleep 5
+          done
+          CANAL=$CANAL python3 - <<'PY'
+          import json, os, re, datetime
+          ch = os.environ['CANAL']
+          try: s = open('twitch.html', encoding='utf-8', errors='replace').read()
+          except Exception: s = ''
+          m = re.search(r'<script type="application/ld\+json">(.*?)</script>', s, re.S)
+          try: g = json.loads(m.group(1))['@graph']
+          except Exception: print('sin ficha: sin cambios'); raise SystemExit
+          # Tiene que ser la página de este canal: si Twitch da otra cosa, no se toca nada.
+          if not any(x.get('@type') == 'ProfilePage' and str((x.get('mainEntity') or {}).get('alternateName', '')).lower() == ch for x in g):
+              print('página rara: sin cambios'); raise SystemExit
+          desde = ''
+          for x in g:
+              p = x.get('publication') or {}
+              if x.get('@type') == 'VideoObject' and p.get('isLiveBroadcast') is True and ('channel=' + ch + '&') in str(x.get('embedUrl') or x.get('url')) + '&':
+                  if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', str(p.get('startDate'))): desde = p['startDate']
+          live = bool(desde)
+          try: old = json.load(open('twitch.json', encoding='utf-8'))
+          except Exception: old = {}
+          now = datetime.datetime.now(datetime.timezone.utc)
+          try: age = (now - datetime.datetime.strptime(old['at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)).total_seconds()
+          except Exception: age = 1e9
+          print('twitch:', live, desde)
+          if old.get('live') == live and old.get('desde') == desde and (not live or age < 1800): print('sin cambios'); raise SystemExit
+          open('twitch.json', 'w', encoding='utf-8').write(json.dumps({'live': live, 'desde': desde, 'at': now.strftime('%Y-%m-%dT%H:%M:%SZ')}, separators=(',', ':')) + '\n')
+          PY
+          rm -f twitch.html
+          [ -f twitch.json ] || exit 0
+          if git ls-files --error-unmatch twitch.json >/dev/null 2>&1 && git diff --quiet -- twitch.json; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add twitch.json
+          git commit -q -m "twitch: $(grep -oE '"live":(true|false)' twitch.json | cut -d: -f2)"
+          git push -q origin HEAD:live
       # Último vídeo normal del canal (banner del menú): video.json en la rama
       # «live» ({ id, title, at }). La pestaña de vídeos no lleva shorts ni
       # directos; los que están por estrenarse (UPCOMING) se saltan. Sólo se sube si cambia.
