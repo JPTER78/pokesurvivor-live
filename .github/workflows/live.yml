@@ -145,6 +145,48 @@ jobs:
           git add twitch.json
           git commit -q -m "twitch: $(grep -oE '"live":(true|false)' twitch.json | cut -d: -f2)"
           git push -q origin HEAD:live
+      # (12-12-2026) «Cada vez que empiece directo en Twitch, que salga el aviso grande hasta que ya no esté.» Con twitch.json
+      # en directo, aviso.json lleva el primero en «mas» el aviso a toda pantalla de Twitch (id twitch-auto-<inicio>: cada
+      # jugador lo ve una vez por directo); al acabar, o si twitch.json lleva más de 90 min sin renovarse, se quita.
+      # Tope: 24 h desde el inicio. Si se cambia aviso.json a mano durante el directo, la pasada siguiente lo vuelve a poner.
+      - name: Aviso de Twitch
+        continue-on-error: true
+        if: ${{ inputs.prueba == '' || inputs.prueba == null }}
+        run: |
+          set -u
+          python3 - <<'PY'
+          import json, datetime
+          F = '%Y-%m-%dT%H:%M:%SZ'
+          now = datetime.datetime.now(datetime.timezone.utc)
+          def t(s):
+              try: return datetime.datetime.strptime(str(s), F).replace(tzinfo=datetime.timezone.utc)
+              except Exception: return None
+          try: tw = json.load(open('twitch.json', encoding='utf-8'))
+          except Exception: tw = {}
+          at, desde = t(tw.get('at')), t(tw.get('desde'))
+          live = tw.get('live') is True and desde is not None and at is not None and (now - at).total_seconds() < 5400
+          try: av = json.load(open('aviso.json', encoding='utf-8'))
+          except FileNotFoundError: av = {}
+          except Exception: print('aviso.json raro: no se toca'); raise SystemExit
+          if not isinstance(av, dict): print('aviso.json raro: no se toca'); raise SystemExit
+          old = av.get('mas') if isinstance(av.get('mas'), list) else []
+          mas = [x for x in old if not str((x or {}).get('id', '')).startswith('twitch-auto-')]
+          if live:
+              mas.insert(0, {'id': 'twitch-auto-' + desde.strftime('%Y%m%d%H%M'), 'desde': desde.strftime(F),
+                             'hasta': (desde + datetime.timedelta(hours=24)).strftime(F), 'img': 'assets/banner/twitch-codigos.webp', 'twitch': True})
+          print('aviso de Twitch:', 'en directo' if live else 'sin directo')
+          if mas == old: print('sin cambios'); raise SystemExit
+          av['mas'] = mas
+          open('aviso.json', 'w', encoding='utf-8').write(json.dumps(av, ensure_ascii=False, separators=(',', ':')))
+          print('puesto' if live else 'quitado')
+          PY
+          [ -f aviso.json ] || exit 0
+          if git ls-files --error-unmatch aviso.json >/dev/null 2>&1 && git diff --quiet -- aviso.json; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add aviso.json
+          git commit -q -m "aviso: Twitch $(grep -q twitch-auto- aviso.json && echo puesto || echo quitado)"
+          git push -q origin HEAD:live
       # Último vídeo normal del canal (banner del menú): video.json en la rama
       # «live» ({ id, title, at }). La pestaña de vídeos no lleva shorts ni
       # directos; los que están por estrenarse (UPCOMING) se saltan. Sólo se sube si cambia.
