@@ -238,6 +238,8 @@ jobs:
         run: |
           set -u
           [ -f meta.json ] || { echo 'sin meta.json'; exit 0; }
+          # ("manual": true → la cifra la pone el dueño a mano: el hype no se puede leer desde aquí.)
+          grep -q '"manual" *: *true' meta.json && { echo 'meta a mano'; exit 0; }
           CH=UC5nyI589EfbS3KvyNdAVOGA
           for n in 1 2 3; do
             curl -sL --max-time 20 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' \
