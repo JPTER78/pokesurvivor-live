@@ -4,7 +4,7 @@
 # Sólo se sube algo al cambiar o, en directo, cada 30 min (para que «at» no
 # caduque). Gratis: el repositorio es público.
 # Además deja video.json con el último vídeo normal (paso «Último vídeo»).
-# aviso.json (también en la rama «live») se cambia a mano.
+# aviso.json (también en la rama «live») se cambia a mano. meta.json (la meta de un vídeo), también: aquí se le apuntan las visitas.
 #
 # Seguridad: sin permisos por defecto (sólo el trabajo puede escribir en el
 # repositorio), la acción fijada a un commit exacto (no a una etiqueta que se
@@ -227,6 +227,61 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add video.json
           git commit -q -m "video: $(grep -oE '"id": "[^"]*"' video.json | cut -d'"' -f4)"
+          git push -q origin HEAD:live
+      # (15-12-2026) La meta de un vídeo (la barra del menú, en vez de la de suscriptores, mientras dura): meta.json en la rama
+      # «live», que se pone y se quita a mano: { id, goal, desde, hasta, n, hecho, code }. Aquí sólo se le apuntan las visitas
+      # (n: las que enseña la pestaña de vídeos del canal, redondeadas: «25 thousand views» = 25000; nunca bajan) y, al llegar
+      # a goal, cuándo (hecho). Fuera de sus fechas, o sin meta.json, nada. Sólo se sube si cambia.
+      - name: Meta de un vídeo
+        continue-on-error: true
+        if: ${{ inputs.prueba == '' || inputs.prueba == null }}
+        run: |
+          set -u
+          [ -f meta.json ] || { echo 'sin meta.json'; exit 0; }
+          CH=UC5nyI589EfbS3KvyNdAVOGA
+          for n in 1 2 3; do
+            curl -sL --max-time 20 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' \
+              -H 'Accept-Language: en' --cookie 'CONSENT=YES+1; SOCS=CAI' "https://www.youtube.com/channel/$CH/videos" -o videos.html || true
+            grep -q '"richItemRenderer"' videos.html && break
+            echo "intento $n: sin lista de vídeos"; sleep 5
+          done
+          if ! grep -qE "\"(channelId|externalId|browseId)\":\"$CH\"" videos.html; then echo 'página rara: sin cambios'; rm -f videos.html; exit 0; fi
+          python3 - <<'PY'
+          import json, re, datetime
+          F = '%Y-%m-%dT%H:%M:%SZ'
+          try: m = json.load(open('meta.json', encoding='utf-8'))
+          except Exception: print('meta.json raro: no se toca'); raise SystemExit
+          if not isinstance(m, dict) or not re.fullmatch(r'[\w-]{11}', str(m.get('id', ''))): print('meta.json raro: no se toca'); raise SystemExit
+          now = datetime.datetime.now(datetime.timezone.utc)
+          def t(s):
+              try: return datetime.datetime.strptime(str(s), F).replace(tzinfo=datetime.timezone.utc)
+              except Exception: return None
+          a, b = t(m.get('desde')), t(m.get('hasta'))
+          if not a or not b or not (a <= now < b): print('fuera de fechas'); raise SystemExit
+          s = open('videos.html', encoding='utf-8', errors='replace').read()
+          n = None
+          for blk in s.split('"richItemRenderer"')[1:]:
+              if '"' + m['id'] + '"' not in blk: continue
+              v = re.search(r'"([0-9][0-9.,]*)( thousand| million)? views?"', blk)
+              if v: n = round(float(v.group(1).replace(',', '')) * {' thousand': 1000, ' million': 1000000}.get(v.group(2) or '', 1))
+              elif '"No views"' in blk: n = 0
+              break
+          if n is None: print('sin la cifra de', m['id']); raise SystemExit
+          old = dict(m)
+          m['n'] = max(int(m.get('n') or 0), n)
+          try: goal = int(m.get('goal') or 0)
+          except Exception: goal = 0
+          if goal > 0 and m['n'] >= goal and not m.get('hecho'): m['hecho'] = now.strftime(F)
+          print('visitas:', n, '→', m['n'], 'de', goal)
+          if m == old: print('sin cambios'); raise SystemExit
+          open('meta.json', 'w', encoding='utf-8').write(json.dumps(m, ensure_ascii=False, separators=(',', ':')) + '\n')
+          PY
+          rm -f videos.html
+          if git diff --quiet -- meta.json; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add meta.json
+          git commit -q -m "meta: $(grep -oE '"n":[0-9]+' meta.json | cut -d: -f2)"
           git push -q origin HEAD:live
       # (5-12-2026) Suscriptores del canal (la barra del menú y los sábados de códigos: cada sábado, de 00:00 a 00:00
       # hora de España, un código en el Discord y otro en el foro por cada 100 nuevos). subs.json en la rama «live»:
